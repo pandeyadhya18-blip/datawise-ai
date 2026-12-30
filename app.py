@@ -6,15 +6,20 @@ from html import escape
 from pathlib import Path
 
 import pandas as pd
-import plotly.express as px
 import streamlit as st
+import plotly.graph_objects as go
 
 from datawise.analysis import (
     COLORS, ROLE_NAMES, business_insights, calculate_sales, calculated_recommendations, chart_style, excel_sheets,
     format_number, load_dataset, normalized_name, profile, quality_notes, verified_findings,
 )
-from datawise.assistant import generate_ai, local_answer, setting
+from datawise.assistant import explain_calculation, setting
 from datawise.report import build_report
+from datawise.charts import AGGREGATIONS, CHART_TYPES, ChartQuery, build_chart, recommended_types
+from datawise.exports import METHODOLOGY, analysis_tables, build_pdf
+from datawise.metrics import (anomaly_notes, business_views, correlation_matrix, descriptive_statistics,
+                              outlier_summary, quality_score)
+from datawise.query import answer_question
 from datawise.sample import sample_dataset
 from datawise.visuals import automatic_visuals, hero_visual
 
@@ -49,9 +54,33 @@ def plot(fig, key):
     st.plotly_chart(fig, width="stretch", key=key, config={"displaylogo": False})
 
 
+def show_answer(message, index):
+    st.write(message["content"])
+    if message.get("method"):
+        st.caption("Calculation basis · " + message["method"])
+    table = message.get("table")
+    if table is not None and not table.empty:
+        if message.get("chart") and len(table.columns) >= 2:
+            x, y = table.columns[:2]
+            if message["chart"] == "line":
+                figure = go.Figure(go.Scatter(x=table[x], y=table[y], mode="lines+markers", line_color=COLORS[0]))
+            else:
+                figure = go.Figure(go.Bar(x=table[x].astype(str), y=table[y], marker_color=COLORS[0]))
+            figure.update_layout(xaxis_title=str(x), yaxis_title=str(y), height=280)
+            plot(chart_style(figure), f"answer_chart_{index}")
+        with st.expander("Calculated values"):
+            st.dataframe(table, width="stretch", hide_index=True)
+    if message.get("interpretation"):
+        st.caption("AI interpretation · review against calculated values")
+        st.write(message["interpretation"])
+    if message.get("ai_error"):
+        st.warning(message["ai_error"])
+
+
 with st.sidebar:
     st.markdown(BRAND, unsafe_allow_html=True)
-    page = st.radio("Workspace", ["Overview", "Chart explorer", "AI studio", "Reports"], label_visibility="visible")
+    page = st.radio("Workspace", ["Overview", "Data profile", "Business intelligence", "Chart explorer", "AI studio", "Reports"],
+                    label_visibility="visible")
     st.divider()
     st.markdown("#### Data source")
     if "upload_version" not in st.session_state:
@@ -85,23 +114,27 @@ try:
             st.session_state.frame = load_dataset(content, uploaded.name, sheet)
             st.session_state.loaded_id = dataset_id
     source_frame = st.session_state.frame
-    base_info = profile(source_frame)
-except Exception:
-    st.error("This file could not be read. Check that it is a valid CSV or Excel workbook with a header row.")
+    if st.session_state.get("base_profile_id") != dataset_id:
+        st.session_state.base_profile = profile(source_frame)
+        st.session_state.base_profile_id = dataset_id
+    base_info = st.session_state.base_profile
+except Exception as exc:
+    st.error(f"Could not read the dataset ({type(exc).__name__}). Check the file format and header row.")
     st.stop()
 
 widget_id = hashlib.sha256(dataset_id.encode()).hexdigest()[:12]
-overrides = {}
+overrides = dict.fromkeys(ROLE_NAMES)
 with st.sidebar:
     with st.expander("Analysis settings"):
-        st.caption("Confirm which fields represent business metrics.")
+        st.caption("Confirm field meaning and whether row values can be added before using business totals.")
+        confirmed = st.checkbox("Confirm business metric meanings", value=dataset_id == "sample", key=f"confirm_{widget_id}")
+        st.caption("Suggested fields · " + (", ".join(f"{k}: {v}" for k, v in base_info.roles.items()) or "None"))
         for role in ROLE_NAMES:
             options = ["Automatic", "Do not use"] + base_info.numeric
             selection = st.selectbox(role, options, key=f"role_{role}_{widget_id}")
-            if selection == "Do not use":
-                overrides[role] = None
-            elif selection != "Automatic":
-                overrides[role] = selection
+            if confirmed:
+                overrides[role] = base_info.roles.get(role) if selection == "Automatic" else (
+                    None if selection == "Do not use" else selection)
         date_candidates = [c for c in source_frame.columns if c in base_info.dates or
                            re.search(r"\b(date|datetime|timestamp|time|day)\b", c.lower())]
         date_choice = st.selectbox("Primary date field", ["Automatic", "Do not use"] + date_candidates,
@@ -111,7 +144,7 @@ with st.sidebar:
             date_format = st.selectbox("Date format", ["Existing format", "Day/month/year", "Month/day/year", "Year-month-day"],
                                        key=f"date_format_{widget_id}")
 
-frame = source_frame.copy()
+frame = source_frame.copy(deep=False)
 calculation_state = None
 with st.sidebar:
     with st.expander("Calculated sales"):
@@ -157,7 +190,11 @@ if date_choice in frame.columns and date_format != "Existing format":
         frame[date_choice] = parsed
     else:
         st.sidebar.warning("The selected date format does not match every value. The field was left unchanged.")
-info = profile(frame, overrides)
+working_id = hashlib.sha256(repr((dataset_id, overrides, date_choice, date_format, calculation_state)).encode()).hexdigest()
+if st.session_state.get("working_profile_id") != working_id:
+    st.session_state.working_profile = profile(frame, overrides)
+    st.session_state.working_profile_id = working_id
+info = st.session_state.working_profile
 if date_choice == "Do not use":
     info.dates = []
 elif date_choice in info.dates:
@@ -176,7 +213,7 @@ with st.sidebar:
             choices = sorted(frame[group].dropna().unique().tolist(), key=str)
             selected = st.multiselect("Keep groups", choices, key=f"filter_values_{widget_id}_{group}")
             if selected:
-                frame = frame[frame[group].isin(selected)].copy()
+                frame = frame[frame[group].isin(selected)].copy(deep=False)
                 filter_state.append((group, selected))
         if date_bounds:
             date = info.dates[0]
@@ -184,23 +221,29 @@ with st.sidebar:
             bounds = st.date_input("Date range", value=(first, last), min_value=first, max_value=last,
                                    key=f"filter_dates_{widget_id}")
             if len(bounds) == 2 and tuple(bounds) != (first, last):
-                frame = frame[frame[date].dt.date.between(bounds[0], bounds[1])].copy()
+                frame = frame[frame[date].dt.date.between(bounds[0], bounds[1])].copy(deep=False)
                 filter_state.append((date, tuple(bounds)))
 if frame.empty:
     st.warning("No records match the selected filters. Change the filters in the sidebar.")
     st.stop()
-info = profile(frame, overrides)
+analysis_id = hashlib.sha256(repr((dataset_id, overrides, date_choice, date_format, filter_state, calculation_state)).encode()).hexdigest()
+if st.session_state.get("view_profile_id") != analysis_id:
+    st.session_state.view_profile = profile(frame, overrides)
+    st.session_state.view_profile_id = analysis_id
+info = st.session_state.view_profile
 if date_choice == "Do not use":
     info.dates = []
 elif date_choice in info.dates:
     info.dates = [date_choice]
-analysis_id = hashlib.sha256(repr((dataset_id, overrides, date_choice, date_format, filter_state, calculation_state)).encode()).hexdigest()
 
 if st.session_state.get("active_dataset") != analysis_id:
     st.session_state.active_dataset = analysis_id
     st.session_state.messages = []
+    st.session_state.pop("query_focus", None)
     st.session_state.pop("ai_recommendations", None)
     st.session_state.pop("report_bytes", None)
+    st.session_state.pop("pdf_bytes", None)
+    st.session_state.pop("export_tables", None)
 
 with st.sidebar:
     st.divider()
@@ -219,6 +262,15 @@ if page == "Overview":
     ]):
         with col:
             kpi(*values)
+    score = quality_score(info)
+    with st.container(border=True):
+        a, b = st.columns([1, 3])
+        with a:
+            kpi("Quality indicator", f"{score.score:.1f}/100", "Completeness and uniqueness", "#087f8c")
+        with b:
+            st.progress(score.score / 100)
+            st.caption(f"Completeness {score.completeness:.1f}% · Unique rows {score.uniqueness:.1f}%. "
+                       "Score = 60% completeness + 40% unique-row share. It does not measure factual accuracy.")
     if info.roles:
         section("Business performance", "Key metrics")
         st.caption("Sum of selected fields · " + " / ".join(f"{role}: {field}" for role, field in info.roles.items()))
@@ -228,7 +280,11 @@ if page == "Overview":
             with col:
                 value = format_number(float(frame[field].sum(min_count=1)))
                 kpi(role, value, f"Sum of {field}", COLORS[list(info.roles).index(role)])
-    visuals = automatic_visuals(frame, info)
+    if st.session_state.get("overview_cache_id") != analysis_id:
+        st.session_state.overview_cache = (automatic_visuals(frame, info), verified_findings(frame, info),
+                                           anomaly_notes(frame, info))
+        st.session_state.overview_cache_id = analysis_id
+    visuals, findings, alerts = st.session_state.overview_cache
     if visuals:
         section("Visual analysis", "Visual highlights", "Charts are selected from the fields and values in your current view.")
         for row_start in range(0, len(visuals), 2):
@@ -246,7 +302,6 @@ if page == "Overview":
         term in n for term in ("ambiguous", "mixed numeric", "infinite", "multiple roles"))]
     if import_warnings:
         st.warning("Some fields need review. Open Data quality and assumptions for details.")
-    findings = verified_findings(frame, info)
     if findings:
         for finding in findings:
             with st.expander(f"{finding.title} · {finding.summary}"):
@@ -261,59 +316,138 @@ if page == "Overview":
         else:
             st.write("No common quality issues were detected in this view.")
         st.caption("Totals assume each row is additive. Displayed values may be rounded. Confirm units, field meanings and source completeness.")
+    if alerts:
+        with st.expander(f"Anomaly review · {len(alerts)} flags"):
+            for alert in alerts:
+                st.write("• " + alert)
+            st.caption("IQR flags are unusual values for review. They do not establish errors.")
     with st.expander("Preview data and column types"):
         st.dataframe(frame.head(200), width="stretch")
         st.caption("Showing up to 200 rows.")
         st.dataframe(pd.DataFrame({"Column": frame.columns, "Type": frame.dtypes.astype(str).values,
                                    "Missing": frame.isna().sum().values}), width="stretch", hide_index=True)
 
-elif page == "Chart explorer":
-    section("Visual analysis", "Chart explorer", "Choose fields and aggregation to build an interactive view.")
-    chart_type = st.selectbox("Chart type", ["Bar", "Line", "Scatter", "Histogram"], key=f"type_{widget_id}")
-    if chart_type == "Histogram":
-        x = st.selectbox("Numeric field", info.numeric or list(frame.columns), key=f"hist_{widget_id}")
-        plot(chart_style(px.histogram(frame, x=x, color_discrete_sequence=COLORS)), "explore_hist")
-    elif chart_type == "Scatter":
-        x = st.selectbox("X axis", info.numeric or list(frame.columns), key=f"sx_{widget_id}")
-        y = st.selectbox("Y axis", info.numeric or list(frame.columns), index=min(1, len(info.numeric or list(frame.columns))-1), key=f"sy_{widget_id}")
-        plot(chart_style(px.scatter(frame.head(20000), x=x, y=y, color_discrete_sequence=COLORS)), "explore_scatter")
-        if len(frame) > 20000:
-            st.caption("Scatter plot displays the first 20,000 rows.")
-    else:
-        axes = info.dates + info.categories or list(frame.columns)
-        a, b, c = st.columns(3)
-        x = a.selectbox("Group or time field", axes, key=f"axis_{widget_id}")
-        choices = ["Row count"] + info.numeric
-        y = b.selectbox("Measure", choices, index=1 if info.numeric else 0, key=f"measure_{widget_id}")
-        agg = c.selectbox("Aggregation", ["Sum", "Mean", "Median", "Min", "Max"], disabled=y == "Row count", key=f"agg_{widget_id}")
-        period = None
-        if x in info.dates:
-            period = st.selectbox("Time grouping", ["Month", "Quarter", "Year", "Day"], key=f"period_{widget_id}")
-        group = frame[x]
-        if period:
-            group = group.dt.to_period({"Month": "M", "Quarter": "Q", "Year": "Y", "Day": "D"}[period]).dt.to_timestamp()
-        temp = pd.DataFrame({"Group": group})
-        if y == "Row count":
-            result = temp.groupby("Group", dropna=True).size().rename("Value").reset_index()
+elif page == "Data profile":
+    section("Data diagnostics", "Data profile", "Inspect observed values and the methods behind quality flags.")
+    st.markdown("#### Column types and completeness")
+    st.dataframe(pd.DataFrame({"Field": frame.columns, "Type": frame.dtypes.astype(str).values,
+                               "Missing": frame.isna().sum().values, "Distinct": frame.nunique().values}),
+                 width="stretch", hide_index=True)
+    if info.numeric:
+        st.markdown("#### Descriptive statistics")
+        st.dataframe(descriptive_statistics(frame, info), width="stretch", hide_index=True)
+        st.caption("Standard deviation uses the sample formula with n − 1 in the denominator.")
+        st.markdown("#### Outlier review")
+        outliers = outlier_summary(frame, info)
+        if not outliers.empty:
+            st.dataframe(outliers, width="stretch", hide_index=True)
         else:
-            temp["Value"] = frame[y]
-            result = temp.groupby("Group", dropna=True)["Value"].agg(agg.lower()).dropna().reset_index()
-        if not period and len(result) > 50:
-            result = result.nlargest(50, "Value")
-            st.caption("Showing the 50 groups with the largest values.")
-        maker = px.bar if chart_type == "Bar" else px.line
-        plot(chart_style(maker(result, x="Group", y="Value", color_discrete_sequence=COLORS,
-                               labels={"Group": x, "Value": y if y == "Row count" else f"{agg} of {y}"})), "explore_group")
-    with st.expander("View missing values by column"):
-        missing = frame.isna().sum().rename("Missing").rename_axis("Column").reset_index()
-        plot(chart_style(px.bar(missing, x="Column", y="Missing", color_discrete_sequence=COLORS)), "missing_chart")
+            st.info("No numeric fields meet the minimum of eight values and positive IQR.")
+        st.caption("Fences are Q1 − 1.5×IQR and Q3 + 1.5×IQR. Flagged values are retained.")
+    if len(info.numeric) >= 2:
+        st.markdown("#### Correlation")
+        matrix = build_chart(frame, info, ChartQuery("Correlation matrix"))
+        plot(matrix.figure, "profile_corr")
+        st.caption(matrix.note + " Correlation does not establish causation.")
+    with st.expander("Data cleaning review"):
+        for note in quality_notes(frame, info):
+            st.write("• " + note)
+        st.write("Review flagged values against the source before changing or removing records.")
+
+elif page == "Business intelligence":
+    section("Business analysis", "Business intelligence", "Performance views use confirmed additive metrics.")
+    if not info.roles:
+        st.info("Confirm business metric meanings in Analysis settings to enable business views.")
+    else:
+        views = business_views(frame, info)
+        for view in views:
+            with st.container(border=True):
+                st.markdown(f"#### {view.title}")
+                st.caption(view.method)
+                st.dataframe(view.table, width="stretch", hide_index=True)
+                if view.title == "Monthly performance":
+                    x = view.table.columns[0]
+                    figure = go.Figure()
+                    for i, col in enumerate(view.table.columns[1:]):
+                        figure.add_scatter(x=view.table[x], y=view.table[col], mode="lines+markers",
+                                           name=col, line_color=COLORS[i % len(COLORS)])
+                    plot(chart_style(figure), "business_monthly")
+        if not views:
+            st.info("No supported product, location, category or customer grouping was found.")
+        st.markdown("#### Risks and opportunities to review")
+        for note in anomaly_notes(frame, info):
+            st.write("• " + note)
+        for suggestion in calculated_recommendations(frame, info):
+            st.write("• " + suggestion)
+        st.caption("Suggestions identify review opportunities from observed totals. They do not establish causes.")
+
+elif page == "Chart explorer":
+    section("Visual analysis", "Chart explorer", "Build an interactive view from validated fields and aggregations.")
+    recommended = recommended_types(info)
+    if recommended:
+        st.caption("Suggested for this dataset · " + " / ".join(recommended))
+    types = list(dict.fromkeys([*recommended, *CHART_TYPES]))
+    kind = st.selectbox("Chart type", types, key=f"type_{widget_id}")
+    x = y = group = None
+    agg, period, fields = "Sum", "Month", ()
+    if kind == "Correlation matrix":
+        fields = tuple(st.multiselect("Numeric fields", info.numeric, default=info.numeric[:min(8, len(info.numeric))],
+                                      key=f"corr_fields_{widget_id}"))
+    else:
+        if kind in ("Pie", "Donut", "Box", "Heatmap", "Bar"):
+            dimensions = list(dict.fromkeys(info.categories + info.dates))
+        else:
+            dimensions = list(dict.fromkeys(info.dates + info.categories))
+        if kind in ("Histogram", "Scatter"):
+            x_fields = info.numeric
+        elif kind == "Box":
+            x_fields = dimensions or list(frame.columns)
+        else:
+            x_fields = dimensions or list(frame.columns)
+        if not x_fields:
+            st.info("This chart needs a numeric field.")
+            st.stop()
+        x = st.selectbox("X axis", x_fields, key=f"cx_{widget_id}_{kind}")
+        if kind in ("Scatter", "Box"):
+            if not info.numeric:
+                st.info("This chart needs a numeric Y field.")
+                st.stop()
+            if kind == "Scatter" and len(info.numeric) < 2:
+                st.info("Scatter plots need two numeric fields.")
+                st.stop()
+            y = st.selectbox("Y axis", info.numeric, index=1 if kind == "Scatter" else 0, key=f"cy_{widget_id}_{kind}")
+        elif kind != "Histogram":
+            measures = ["Record count", *info.numeric]
+            y = st.selectbox("Measure", measures, index=1 if info.numeric else 0, key=f"cm_{widget_id}_{kind}")
+            agg_choices = (["Count"] if y == "Record count" else
+                           ["Sum"] if kind in ("Pie", "Donut") else list(AGGREGATIONS[:-1]))
+            default = 0 if y in info.roles.values() else min(1, len(agg_choices) - 1)
+            agg = st.selectbox("Aggregation", agg_choices, index=default, key=f"ca_{widget_id}_{kind}_{y}")
+        if kind not in ("Pie", "Donut"):
+            groups = [None] + [c for c in info.categories if c != x]
+            group = st.selectbox("Grouping field", groups, index=1 if kind == "Heatmap" and len(groups) > 1 else 0,
+                                 format_func=lambda v: v or "No grouping",
+                                 key=f"cg_{widget_id}_{kind}")
+        if x in info.dates and kind not in ("Scatter", "Box", "Histogram"):
+            period = st.selectbox("Time grouping", ["Month", "Quarter", "Year", "Day"], key=f"cp_{widget_id}_{kind}")
+        if y == "Record count":
+            y, agg = None, "Count"
+    try:
+        result = build_chart(frame, info, ChartQuery(kind, x, y, group, agg, period, fields))
+        plot(result.figure, f"explorer_{kind}")
+        st.caption(result.note)
+        if result.table is not None:
+            with st.expander("Calculated chart data"):
+                st.dataframe(result.table, width="stretch")
+    except ValueError as exc:
+        st.info(str(exc))
 
 elif page == "AI studio":
-    section("Ask your data", "AI studio", "Explore questions with calculated answers or connect Gemini for broader analysis.")
+    section("Ask your data", "AI studio", "Ask about totals, group performance, trends, quality or unusual values.")
     configured = bool(setting("GEMINI_API_KEY"))
     if configured:
-        consent = st.checkbox("Use Gemini for this session", help="When enabled, questions and aggregate statistics, including some group labels, are sent to Google.")
-        st.caption("Gemini receives column names, numeric summaries, selected group totals and monthly totals. Questions are also sent.")
+        consent = st.checkbox("Use Gemini for this session")
+        st.caption("When enabled, the question, calculated answer and its method are sent to Google for interpretation.")
     else:
         consent = False
         st.info("Gemini is not configured. Calculated answers are available now. See the README to add an API key.")
@@ -322,35 +456,40 @@ elif page == "AI studio":
     with st.container(border=True):
         st.markdown("#### Dataset conversation")
         st.caption("Try “What is total revenue?” or “Show top categories by profit.”")
-        for message in st.session_state.messages:
+        for index, message in enumerate(st.session_state.messages):
             with st.chat_message(message["role"]):
-                if message.get("source") == "gemini":
-                    st.caption("AI interpretation · verify against calculated findings")
-                st.write(message["content"])
+                show_answer(message, index)
         question = st.chat_input("Ask a question about this dataset")
         if question:
             st.session_state.messages.append({"role": "user", "content": question})
-            source = "calculated"
-            if consent:
+            answer = answer_question(question, frame, info, st.session_state.get("query_focus"))
+            if answer.focus:
+                st.session_state.query_focus = answer.focus
+            message = {"role": "assistant", "content": answer.text, "method": answer.method,
+                       "table": answer.table, "chart": answer.chart}
+            if consent and answer.method:
                 try:
-                    answer = generate_ai(question, frame, info)
-                    source = "gemini"
-                except Exception:
-                    answer = "Gemini could not respond. Calculated answer: " + local_answer(question, frame, info)
-            else:
-                answer = local_answer(question, frame, info)
-            st.session_state.messages.append({"role": "assistant", "content": answer, "source": source})
+                    message["interpretation"] = explain_calculation(question, answer.text, answer.method)
+                except Exception as exc:
+                    message["ai_error"] = f"Gemini interpretation unavailable ({type(exc).__name__}). The calculated answer is shown."
+            st.session_state.messages.append(message)
+            st.session_state.messages = st.session_state.messages[-20:]
             st.rerun()
     if st.button("Clear conversation"):
         st.session_state.messages = []
+        st.session_state.pop("query_focus", None)
         st.rerun()
     section("Decision support", "Business recommendations", "Generate suggestions from the current dataset.")
     if st.button("Generate AI recommendations", disabled=not consent):
         try:
             with st.spinner("Generating recommendations…"):
-                st.session_state.ai_recommendations = generate_ai(
-                    "Provide 3 actionable business recommendations. Cite supporting aggregate figures and mention limitations.", frame, info)
+                evidence = " ".join(f.summary for f in verified_findings(frame, info))
+                suggestions = " ".join(calculated_recommendations(frame, info))
+                st.session_state.ai_recommendations = explain_calculation(
+                    "Suggest actions based on these findings.", evidence + " " + suggestions,
+                    "Observed totals and paired values from confirmed fields.")
             st.session_state.pop("report_bytes", None)
+            st.session_state.pop("pdf_bytes", None)
         except Exception:
             st.warning("Gemini could not generate recommendations. Check the app configuration and try again.")
     if st.session_state.get("ai_recommendations"):
@@ -362,7 +501,7 @@ elif page == "AI studio":
             st.write("• " + suggestion)
 
 elif page == "Reports":
-    section("Export workspace", "Analysis reports", "Download a portable HTML report with charts, metrics and column profiles.")
+    section("Export workspace", "Analysis reports", "Download a presentation summary or the calculated tables behind it.")
     with st.container(border=True):
         st.write(f"**Dataset:** {dataset_name}")
         st.write(f"{info.rows:,} rows · {info.columns:,} columns")
@@ -372,6 +511,18 @@ elif page == "Reports":
                 st.session_state.report_bytes = report.encode("utf-8")
         st.download_button("Download HTML report", st.session_state.report_bytes, "datawise-report.html", "text/html",
                            type="primary", on_click="ignore")
+        if "pdf_bytes" not in st.session_state:
+            st.session_state.pdf_bytes = build_pdf(frame, info, dataset_name, st.session_state.get("ai_recommendations", ""))
+        st.download_button("Download PDF report", st.session_state.pdf_bytes, "datawise-report.pdf", "application/pdf",
+                           on_click="ignore")
+        if "export_tables" not in st.session_state:
+            st.session_state.export_tables = analysis_tables(frame, info)
+        tables = st.session_state.export_tables
+        table_name = st.selectbox("Analysis table", list(tables), key=f"export_table_{widget_id}")
+        table = tables[table_name]
+        st.dataframe(table, width="stretch", hide_index=True)
+        st.download_button("Download analysis CSV", table.to_csv(index=False), "datawise-analysis.csv", "text/csv",
+                           on_click="ignore")
         profile_csv = pd.DataFrame({"Column": frame.columns, "Type": frame.dtypes.astype(str).values,
                                     "Missing": frame.isna().sum().values}).to_csv(index=False)
         st.download_button("Download column profile CSV", profile_csv, "datawise-profile.csv", "text/csv", on_click="ignore")

@@ -164,3 +164,32 @@ def generate_ai(prompt: str, frame: pd.DataFrame, info: Profile) -> str:
         return response.text
     finally:
         client.close()
+
+
+def explain_calculation(question: str, result: str, method: str) -> str:
+    """Request qualitative interpretation of an already calculated result."""
+    key = setting("GEMINI_API_KEY")
+    if not key:
+        raise ValueError("Gemini is not configured.")
+    from google import genai
+    from google.genai import types
+
+    client = genai.Client(api_key=key, http_options={"timeout": 30000})
+    try:
+        instruction = (
+            "Interpret the supplied calculated result. Give concise, conditional business suggestions. "
+            "Use only the supplied evidence. Do not invent causes, statistics or units. "
+            "Do not include numbers, percentages, dates or numerical claims in your response. "
+            "Use unnumbered bullets if needed. State limitations when appropriate."
+        )
+        response = client.models.generate_content(
+            model=setting("GEMINI_MODEL") or "gemini-3.5-flash-lite",
+            contents=json.dumps({"question": question, "calculated_result": result, "method": method}),
+            config=types.GenerateContentConfig(system_instruction=instruction, temperature=0.2),
+        )
+        text = (response.text or "").strip()
+        if not text or re.search(r"\d|[%₹$€£]", text):
+            raise ValueError("The interpretation did not meet the requested format.")
+        return text
+    finally:
+        client.close()

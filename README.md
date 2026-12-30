@@ -1,25 +1,19 @@
 # DATAWISE AI
 
-DATAWISE AI is a Streamlit analytics workspace for CSV and Excel datasets. It profiles data with Pandas, builds interactive Plotly charts, calculates business insights and optionally uses Google Gemini for chat and recommendations.
+DATAWISE AI is a Streamlit analytics workspace for CSV and Excel data. It combines Pandas and NumPy calculations, interactive Plotly charts, business analysis, a calculated question-and-answer assistant and optional Gemini interpretation.
 
-## Features
+## Workspace
 
-- Sample sales workspace and CSV, XLSX or XLS upload with worksheet selection
-- Row and column counts, missing cells and duplicate row counts
-- Automatic detection of common revenue, profit and quantity columns
-- Interactive trend, distribution, comparison and custom charts
-- Calculated answers to common questions and optional Gemini conversations
-- AI-generated recommendations and downloadable HTML reports with interactive charts
-- Column profile CSV export
-- Automatic chart selection, calculation evidence and data quality notes
-- Optional group and date filters shared by insights, chat and reports
-- Editable business metric mappings and an optional calculated sales formula
-
-The included examples/sales.csv file can be used to try an upload.
+- **Overview** shows record counts, missing cells, repeated rows, a quality indicator and confirmed business metrics. Charts adapt to the available fields.
+- **Data profile** provides field types, descriptive statistics, missing values, duplicate counts, IQR outlier flags and Pearson correlations.
+- **Business intelligence** compares available products, categories and regions, shows observed monthly performance, profitability and customer spend bands when the required fields exist.
+- **Chart explorer** supports bar, line, area, pie, donut, histogram, scatter, box, heatmap and correlation views. Choose fields, grouping, aggregation and time periods where applicable. Shared dataset filters apply throughout the workspace.
+- **AI studio** calculates supported questions from the selected data, including totals, grouped comparisons, trends, quality checks and follow-ups. Optional Gemini interpretation is shown separately from the calculation.
+- **Reports** exports a structured HTML report, a paginated PDF summary, and CSV analysis tables.
 
 ## Run locally
 
-Python 3.12 is recommended. Open a terminal in this project folder.
+Python 3.12 is recommended. Open a terminal in the project folder and run these commands in order on Windows.
 
     python -m venv .venv
     .\.venv\Scripts\python.exe -m pip install -r requirements.txt
@@ -27,59 +21,59 @@ Python 3.12 is recommended. Open a terminal in this project folder.
 
 On macOS or Linux, use .venv/bin/python in place of .\.venv\Scripts\python.exe. Open the local address printed by Streamlit. The sample dataset loads automatically.
 
-### Beginner guide in Hinglish
+### Beginner guide
 
-1. Python install karke project folder mein terminal open karein.
-2. Upar diye commands ek-ek karke run karein. Pehla command project ka alag Python environment banata hai. Doosra required packages install karta hai.
-3. Streamlit ka local link browser mein open karein.
-4. Sidebar se CSV ya Excel upload karein. Excel mein sheet select kar sakte hain.
-5. Overview mein data health aur business metrics dekhein. Chart explorer mein fields choose karke graphs banayein.
-6. AI studio mein questions poochhein. Basic calculated answers bina API key ke bhi milte hain.
-7. Reports mein HTML report ya column profile download karein.
+1. Pehle Python install karke project folder ka terminal open karein. Upar ke commands ek-ek karke run karein.
+2. Browser mein Streamlit ka local link open karein. Sidebar se CSV, XLSX ya XLS upload karein. Excel mein worksheet choose kar sakte hain.
+3. **Analysis settings** mein revenue, profit aur units ke fields ka meaning check karein. Confirm karein ki har row ka value jodna sahi hai. Sirf column ke naam se business totals activate nahi hote.
+4. **Filter dataset** se date ya group select karein. Overview, charts, chat aur reports isi selection par kaam karte hain.
+5. **AI studio** mein “What is total revenue?” ya “Which category has the highest profit?” poochhein. Supported questions API ke bina bhi calculate hote hain.
+6. **Reports** se HTML, PDF ya analysis CSV download karein. Included examples/sales.csv se upload try kar sakte hain.
 
-### Insights aur visuals ko verify karna
+If there is no revenue field, **Calculated sales** can derive a field from selected price and quantity columns. Check the displayed formula and discount convention against the source before confirming the business mapping.
 
-1. Overview mein Visual highlights automatically dataset ke hisaab se bante hain. Time series, group comparison, distribution aur relationship charts available fields par depend karte hain.
-2. Business insights ki kisi finding ko kholkar uska calculation basis dekhein. Data quality and assumptions mein missing values, duplicates aur import notes milenge.
-3. Analysis settings mein Revenue, Profit, Units aur primary date field confirm karein. Ambiguous dates ke liye correct format select kar sakte hain.
-4. Filter dataset se group ya date range choose karein. Charts, chat aur report usi selected data par update honge.
-5. Agar sales column nahi hai, Calculated sales mein price aur quantity select karein. Discount ka format source ke hisaab se choose karein. Formula sidebar mein dikhega.
+## Calculation notes
 
-Calculations observed values par based hain. Rows additive honi chahiye aur source ki completeness alag se confirm karni hogi. Calendar boundaries cover hone par bhi full data coverage prove nahi hoti. AI suggestions ki accuracy guaranteed nahi hai.
+- Totals sum observed, non-missing values in confirmed additive fields. Repeated rows are included. Check the source for duplicate transactions and confirm units independently.
+- The quality indicator is 60% cell completeness plus 40% unique-row share. It does not measure factual accuracy.
+- Outlier flags use 1.5 times the interquartile range for fields with at least eight observations and a positive IQR. A flag is a review item.
+- Pearson correlations require at least five paired observations and are undefined for constant fields. Correlation does not establish causation.
+- Profitability uses summed profit divided by summed revenue on rows where both are present, when the revenue sum is positive.
+- Monthly totals use observed dates. The app cannot establish whether a calendar period is complete.
+- Customer spend bands use quartile cut points of observed total revenue per customer. Ties remain in the lower band.
+- Pie and donut charts use sums or record counts. Scatter plots show a repeatable sample of at most 5,000 complete rows.
 
-## Optional Gemini setup
+## Optional Gemini integration
 
-Create a key in [Google AI Studio](https://aistudio.google.com/apikey). Keep the key out of source files and Git commits.
+Gemini requires a configured GEMINI_API_KEY. GEMINI_MODEL can select a model available to the account. The app works without Gemini and does not call the service unless the user enables it for the session. When enabled, the question, calculated answer and calculation method are sent for interpretation. This may include field names or group labels from the answer. Usage may incur charges. A service failure leaves the calculated answer available.
 
-For local Streamlit setup, copy .streamlit/secrets.toml.example to .streamlit/secrets.toml and replace the example value with your key. The local secrets file is ignored by Git. Alternatively, set the GEMINI_API_KEY environment variable in the terminal that starts Streamlit. You can optionally set GEMINI_MODEL to a model available to your account. The default is gemini-3.5-flash-lite.
-
-Gemini setup ke baad app restart karein. AI studio mein **Use Gemini for this session** select karne par questions, column names, numeric summaries, selected group labels and totals, and monthly totals are sent to Google. Raw dataset rows are not sent by the app. Review your data before enabling this option. API usage may incur charges. If the service is unavailable, calculated answers remain available.
-
-Key ke liye example file ki copy banayein aur apni key us local copy mein daalein. Is file ko GitHub par upload na karein. Google ke saath data share karne se pehle AI studio ka notice padhein.
+The app labels model text as interpretation. Model output can still be inaccurate and should be checked against the calculated evidence. The live Gemini service has not been verified in this project environment.
 
 ## Tests
 
     .\.venv\Scripts\python.exe -m pytest -q
 
-Tests cover CSV and Excel loading, profiling, calculated answers, report generation and workspace navigation. The live Gemini service requires your own key and is not called by the automated tests.
+Tests cover CSV and XLSX loading, numeric and quality calculations, chart types, filtering, conversation follow-ups, report generation, provider mocks and Streamlit navigation. Legacy XLS loading is supported through xlrd but was not tested with a real XLS file. Large-file behavior depends on available memory and hosting limits.
 
-Tests chalane se pata chalta hai ki sample files, calculations aur app ke pages expected tarah se kaam kar rahe hain.
+PDF output simplifies text to Latin characters. Use HTML or CSV when original non-Latin text needs to be preserved.
 
 ## Deployment
 
-After tests pass, push the project to GitHub. In Streamlit Community Cloud, create an app using this repository and app.py as the entry point. Add GEMINI_API_KEY to the app's Secrets settings if AI features are wanted. The app works without the key. Check your hosting plan's upload and memory limits for large files.
-
-Cloud par publish karne ke liye repository aur app.py select karein. Gemini chahiye toh key hosting service ke Secrets section mein add karein.
+For Streamlit Community Cloud, select this repository and app.py as the entry point. Gemini is optional. Check hosting upload and memory limits before using large datasets. Deployment to a hosted service is a separate step.
 
 ## Project layout
 
-    app.py                    Streamlit interface
+    app.py                    Streamlit workspace
     assets/style.css          Dashboard styling
-    datawise/analysis.py      Loading, profiling, insights and charts
-    datawise/assistant.py     Calculated chat and Gemini integration
-    datawise/report.py        HTML report export
+    datawise/analysis.py      Loading, profiling and business findings
+    datawise/metrics.py       Statistics, quality and business views
+    datawise/charts.py        Validated chart queries
+    datawise/query.py         Calculated questions and follow-up context
+    datawise/assistant.py     Optional Gemini interpretation
+    datawise/visuals.py       Automatic visual selection
+    datawise/report.py        HTML reports
+    datawise/exports.py       PDF reports and analysis tables
     datawise/sample.py        Repeatable sample dataset
+    docs/FUNCTIONAL_AUDIT.md  Audit findings and verification scope
     tests/                    Automated tests
     .streamlit/config.toml    App theme and upload size
-
-Business metrics are detected from common column names. Totals use the values as provided and do not infer currency or units. Monthly comparisons use observed months, which may be incomplete. Verify conclusions against the original data.
