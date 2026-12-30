@@ -1,0 +1,38 @@
+<style>
+.block-container {max-width: 1480px; padding-top: 2rem; padding-bottom: 3rem}
+[data-testid="stSidebar"] {background: #edf2f8; border-right: 1px solid #dce4ee}
+[data-testid="stSidebar"] .block-container {padding-top: 1.7rem}
+[data-testid="stHeader"] {background: rgba(246,248,252,.88)}
+.dw-brand {display:flex; align-items:center; gap:11px; margin:0 0 22px}
+.dw-logo {width:40px; height:40px; display:grid; place-items:center; border-radius:12px; background:#087f8c; box-shadow:0 4px 10px #087f8c30}
+.dw-brand strong {display:block; color:#17243a; font-size:19px; letter-spacing:-.055em; line-height:1.15}
+.dw-brand small {color:#566b83; font-size:11px; letter-spacing:.09em; text-transform:uppercase}
+.dw-hero {position:relative; overflow:hidden; display:flex; align-items:center; justify-content:space-between;
+  background:linear-gradient(115deg,#12243b 0%,#193650 62%,#145764 100%); border:1px solid #24435a;
+  border-radius:22px; padding:32px 36px; min-height:180px; box-shadow:0 9px 24px #19365018; margin-bottom:8px}
+.dw-hero-copy {position:relative; z-index:1; max-width:660px}
+.dw-kicker {color:#91e4dc; font-size:11px; font-weight:700; letter-spacing:.16em; text-transform:uppercase; margin-bottom:8px}
+.dw-hero h1 {color:#fff; font-size:clamp(30px,3.6vw,52px); letter-spacing:-.055em; line-height:1.06; margin:0 0 10px; padding:0}
+.dw-hero p {color:#d4e3ed; font-size:16px; line-height:1.5; margin:0; max-width:570px}
+.dw-art {width:32%; min-width:180px; max-width:330px; margin-left:20px; flex-shrink:0}
+.dw-section {font-size:12px; font-weight:700; color:#087f8c; letter-spacing:.12em; text-transform:uppercase; margin:2px 0 3px}
+.dw-heading {font-size:25px; font-weight:700; letter-spacing:-.045em; color:#17243a; margin:0 0 4px}
+.dw-sub {font-size:14px; color:#566b83; margin:0 0 12px}
+.dw-kpi {background:#fff; border:1px solid #dce4ee; border-radius:16px; padding:17px 19px; min-height:104px;
+  box-shadow:0 3px 10px #17243a08}
+.dw-kpi-label {color:#53677f; font-size:13px; font-weight:600; display:flex; align-items:center; gap:8px}
+.dw-kpi-dot {width:9px; height:9px; border-radius:50%; background:#087f8c; display:inline-block}
+.dw-kpi-value {font-size:clamp(21px,2.1vw,32px); color:#17243a; font-weight:700; letter-spacing:-.045em; line-height:1.25; margin-top:9px; overflow-wrap:anywhere}
+.dw-kpi-note {color:#64748b; font-size:11px; margin-top:3px}
+[data-testid="stVerticalBlockBorderWrapper"] > div {border-color:#dce4ee}
+[data-testid="stPlotlyChart"] {border-radius:12px}
+div[data-testid="stButton"] button, div[data-testid="stDownloadButton"] button {border-radius:10px; font-weight:600}
+.dw-pill {display:inline-block; padding:4px 10px; border-radius:999px; background:#dff3ef; color:#12685e; font-size:12px; font-weight:700}
+.dw-footer {color:#64748b; font-size:12px; border-top:1px solid #dce4ee; padding-top:14px; margin-top:24px}
+@media(max-width:760px) {
+ .block-container {padding:1.3rem 1rem 2rem}
+ .dw-hero {padding:23px; min-height:0}
+ .dw-art {display:none}
+ .dw-kpi {padding:13px; min-height:85px}
+}
+</style>

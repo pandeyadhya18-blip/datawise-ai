@@ -1,0 +1,11 @@
+Order ID,Order Date,Region,Category,Units,Revenue,Profit
+DW-001,2025-01-05,North,Technology,3,495,104
+DW-002,2025-01-12,South,Furniture,2,224,38
+DW-003,2025-01-21,East,Office supplies,5,210,31
+DW-004,2025-02-03,West,Technology,4,660,145
+DW-005,2025-02-15,North,Furniture,3,336,60
+DW-006,2025-02-24,South,Office supplies,6,252,45
+DW-007,2025-03-07,East,Technology,5,825,173
+DW-008,2025-03-16,West,Furniture,4,448,81
+DW-009,2025-03-22,North,Office supplies,3,126,20
+DW-010,2025-03-28,South,Technology,2,330,66
