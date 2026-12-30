@@ -2,7 +2,8 @@ from html import escape
 
 import pandas as pd
 
-from .analysis import Profile, business_insights, breakdown_chart, calculated_recommendations, trend_chart
+from .analysis import Profile, calculated_recommendations, quality_notes, verified_findings
+from .visuals import automatic_visuals
 
 
 def build_report(frame: pd.DataFrame, info: Profile, dataset_name: str, recommendations: str = "") -> str:
@@ -13,17 +14,15 @@ def build_report(frame: pd.DataFrame, info: Profile, dataset_name: str, recommen
         f"<tr><td>{e(c)}</td><td>{e(frame[c].dtype)}</td><td>{int(frame[c].isna().sum()):,}</td>"
         f"<td>{int(frame[c].nunique()):,}</td></tr>" for c in frame.columns
     )
-    insights = "".join(f"<li>{e(s)}</li>" for s in business_insights(frame, info)) or "<li>No recognized business metrics found.</li>"
-    charts = []
-    measure = info.roles.get("Revenue") or info.roles.get("Profit")
-    if measure and info.dates:
-        charts.append(("Monthly trend", trend_chart(frame, info.dates[0], measure)))
-    if measure and info.categories:
-        charts.append(("Group breakdown", breakdown_chart(frame, info.categories[0], measure)))
-    chart_html = "".join(f"<h2>{e(title)}</h2>" + fig.to_html(full_html=False, include_plotlyjs=i == 0)
-                         for i, (title, fig) in enumerate(charts))
+    insights = "".join(f"<li><strong>{e(f.title)}</strong> · {e(f.summary)}<br><small>{e(f.evidence)}</small></li>"
+                       for f in verified_findings(frame, info)) or "<li>No recognized business metrics found.</li>"
+    charts = automatic_visuals(frame, info)
+    chart_html = "".join(f"<h2>{e(v.title)}</h2><p>{e(v.note)}</p>" + v.figure.to_html(full_html=False, include_plotlyjs=i == 0)
+                         for i, v in enumerate(charts))
+    notes = "".join(f"<li>{e(n)}</li>" for n in quality_notes(frame, info))
+    mappings = ", ".join(f"{role}: {col}" for role, col in info.roles.items()) or "No business roles selected"
     if recommendations:
-        rec_html = f"<h2>AI recommendations</h2><p>{e(recommendations).replace(chr(10), '<br>')}</p>"
+        rec_html = f"<h2>AI recommendations</h2><p>AI interpretation. Verify against the calculated findings.</p><p>{e(recommendations).replace(chr(10), '<br>')}</p>"
     else:
         suggestions = "".join(f"<li>{e(s)}</li>" for s in calculated_recommendations(frame, info))
         rec_html = f"<h2>Calculated suggestions</h2><ul>{suggestions}</ul>"
@@ -41,6 +40,7 @@ table{{border-collapse:collapse;width:100%}}td,th{{text-align:left;padding:9px;b
 <div class="stat">Columns<br><strong>{info.columns:,}</strong></div>
 <div class="stat">Missing cells<br><strong>{info.missing:,}</strong></div>
 <div class="stat">Duplicate rows<br><strong>{info.duplicates:,}</strong></div></div>
-<h2>Business insights</h2><ul>{insights}</ul>{rec_html}{chart_html}
+<h2>Business insights</h2><ul>{insights}</ul><p>Metric mappings · {e(mappings)}</p>
+<h2>Data quality and assumptions</h2><ul>{notes}</ul><p>Totals assume rows are additive.</p>{rec_html}{chart_html}
 <h2>Column profile</h2><table><thead><tr><th>Column</th><th>Type</th><th>Missing</th><th>Distinct</th></tr></thead>
 <tbody>{rows}</tbody></table></main></body></html>"""

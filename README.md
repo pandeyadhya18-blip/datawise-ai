@@ -11,6 +11,9 @@ DATAWISE AI is a Streamlit analytics workspace for CSV and Excel datasets. It pr
 - Calculated answers to common questions and optional Gemini conversations
 - AI-generated recommendations and downloadable HTML reports with interactive charts
 - Column profile CSV export
+- Automatic chart selection, calculation evidence and data quality notes
+- Optional group and date filters shared by insights, chat and reports
+- Editable business metric mappings and an optional calculated sales formula
 
 The included examples/sales.csv file can be used to try an upload.
 
@@ -33,6 +36,16 @@ On macOS or Linux, use .venv/bin/python in place of .\.venv\Scripts\python.exe. 
 5. Overview mein data health aur business metrics dekhein. Chart explorer mein fields choose karke graphs banayein.
 6. AI studio mein questions poochhein. Basic calculated answers bina API key ke bhi milte hain.
 7. Reports mein HTML report ya column profile download karein.
+
+### Insights aur visuals ko verify karna
+
+1. Overview mein Visual highlights automatically dataset ke hisaab se bante hain. Time series, group comparison, distribution aur relationship charts available fields par depend karte hain.
+2. Business insights ki kisi finding ko kholkar uska calculation basis dekhein. Data quality and assumptions mein missing values, duplicates aur import notes milenge.
+3. Analysis settings mein Revenue, Profit, Units aur primary date field confirm karein. Ambiguous dates ke liye correct format select kar sakte hain.
+4. Filter dataset se group ya date range choose karein. Charts, chat aur report usi selected data par update honge.
+5. Agar sales column nahi hai, Calculated sales mein price aur quantity select karein. Discount ka format source ke hisaab se choose karein. Formula sidebar mein dikhega.
+
+Calculations observed values par based hain. Rows additive honi chahiye aur source ki completeness alag se confirm karni hogi. Calendar boundaries cover hone par bhi full data coverage prove nahi hoti. AI suggestions ki accuracy guaranteed nahi hai.
 
 ## Optional Gemini setup
 

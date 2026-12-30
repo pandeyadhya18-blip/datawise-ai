@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from html import escape
 from pathlib import Path
 
@@ -9,12 +10,13 @@ import plotly.express as px
 import streamlit as st
 
 from datawise.analysis import (
-    COLORS, breakdown_chart, business_insights, calculated_recommendations, chart_style, excel_sheets,
-    format_number, load_dataset, profile, trend_chart,
+    COLORS, ROLE_NAMES, business_insights, calculate_sales, calculated_recommendations, chart_style, excel_sheets,
+    format_number, load_dataset, normalized_name, profile, quality_notes, verified_findings,
 )
 from datawise.assistant import generate_ai, local_answer, setting
 from datawise.report import build_report
 from datawise.sample import sample_dataset
+from datawise.visuals import automatic_visuals, hero_visual
 
 ROOT = Path(__file__).parent
 st.set_page_config(page_title="DATAWISE AI | Analytics workspace", page_icon="📊", layout="wide")
@@ -24,32 +26,21 @@ BRAND = """<div class="dw-brand"><div class="dw-logo">
 <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true">
 <path d="M4 20V13M10 20V8M16 20V11M22 20V4" stroke="white" stroke-width="3.4" stroke-linecap="round"/>
 </svg></div><div><strong>DATAWISE AI</strong><small>Analytics workspace</small></div></div>"""
-ART = """<svg class="dw-art" viewBox="0 0 300 155" aria-hidden="true">
-<defs><linearGradient id="area" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#58dbcb" stop-opacity=".42"/>
-<stop offset="1" stop-color="#58dbcb" stop-opacity="0"/></linearGradient></defs>
-<g stroke="#a8d5df" stroke-opacity=".16" stroke-width="1">
-<path d="M8 25H292M8 55H292M8 85H292M8 115H292M8 145H292"/>
-<path d="M25 12V145M75 12V145M125 12V145M175 12V145M225 12V145M275 12V145"/></g>
-<path d="M8 120L45 99L77 107L115 71L151 83L190 48L223 57L265 22L292 29V145H8Z" fill="url(#area)"/>
-<path d="M8 120L45 99L77 107L115 71L151 83L190 48L223 57L265 22L292 29" fill="none" stroke="#75e1d3" stroke-width="3" stroke-linejoin="round"/>
-<g fill="#a5f4e7" stroke="#185262" stroke-width="2"><circle cx="45" cy="99" r="5"/><circle cx="115" cy="71" r="5"/>
-<circle cx="190" cy="48" r="5"/><circle cx="265" cy="22" r="5"/></g></svg>"""
-
-
 def section(kicker: str, title: str, description: str = ""):
     st.markdown(f'<div class="dw-section">{escape(kicker)}</div><div class="dw-heading">{escape(title)}</div>'
                 f'<div class="dw-sub">{escape(description)}</div>', unsafe_allow_html=True)
 
 
-def hero():
+def hero(frame, info, name):
     st.markdown(f"""<div class="dw-hero"><div class="dw-hero-copy">
-    <div class="dw-kicker">Intelligent analytics</div><h1>DATAWISE AI</h1>
-    <p>Turn your datasets into clear insights, interactive visualizations and smarter business decisions.</p>
-    </div>{ART}</div>""", unsafe_allow_html=True)
+    <div class="dw-kicker"><span class="dw-live-dot"></span> Analytics workspace</div><h1>DATAWISE AI</h1>
+    <p>Explore your data through transparent calculations and automatically selected visualizations.</p>
+    <div class="dw-hero-source">Current dataset <strong>{escape(name)}</strong></div>
+    </div>{hero_visual(frame, info)}</div>""", unsafe_allow_html=True)
 
 
 def kpi(label: str, value: str, note: str, color: str):
-    st.markdown(f'<div class="dw-kpi"><div class="dw-kpi-label"><span class="dw-kpi-dot" style="background:{color}"></span>'
+    st.markdown(f'<div class="dw-kpi" style="--accent:{color}"><div class="dw-kpi-label"><span class="dw-kpi-dot" style="background:{color}"></span>'
                 f'{escape(label)}</div><div class="dw-kpi-value">{escape(value)}</div>'
                 f'<div class="dw-kpi-note">{escape(note)}</div></div>', unsafe_allow_html=True)
 
@@ -89,31 +80,136 @@ try:
                 st.session_state.sheet_list_id = digest
             with st.sidebar:
                 sheet = st.selectbox("Excel worksheet", st.session_state.sheet_list, key=f"sheet_{digest}")
-        dataset_id, dataset_name = f"{digest}:{sheet}:{uploaded.name}", uploaded.name
+        dataset_id, dataset_name = f"v3:{digest}:{sheet}:{uploaded.name}", uploaded.name
         if st.session_state.get("loaded_id") != dataset_id:
             st.session_state.frame = load_dataset(content, uploaded.name, sheet)
             st.session_state.loaded_id = dataset_id
-    frame = st.session_state.frame
-    info = profile(frame)
+    source_frame = st.session_state.frame
+    base_info = profile(source_frame)
 except Exception:
     st.error("This file could not be read. Check that it is a valid CSV or Excel workbook with a header row.")
     st.stop()
 
-if st.session_state.get("active_dataset") != dataset_id:
-    st.session_state.active_dataset = dataset_id
+widget_id = hashlib.sha256(dataset_id.encode()).hexdigest()[:12]
+overrides = {}
+with st.sidebar:
+    with st.expander("Analysis settings"):
+        st.caption("Confirm which fields represent business metrics.")
+        for role in ROLE_NAMES:
+            options = ["Automatic", "Do not use"] + base_info.numeric
+            selection = st.selectbox(role, options, key=f"role_{role}_{widget_id}")
+            if selection == "Do not use":
+                overrides[role] = None
+            elif selection != "Automatic":
+                overrides[role] = selection
+        date_candidates = [c for c in source_frame.columns if c in base_info.dates or
+                           re.search(r"\b(date|datetime|timestamp|time|day)\b", c.lower())]
+        date_choice = st.selectbox("Primary date field", ["Automatic", "Do not use"] + date_candidates,
+                                   key=f"date_field_{widget_id}")
+        date_format = "Existing format"
+        if date_choice in source_frame.columns and date_choice not in base_info.dates:
+            date_format = st.selectbox("Date format", ["Existing format", "Day/month/year", "Month/day/year", "Year-month-day"],
+                                       key=f"date_format_{widget_id}")
+
+frame = source_frame.copy()
+calculation_state = None
+with st.sidebar:
+    with st.expander("Calculated sales"):
+        st.caption("Optionally calculate sales from quantity and unit price.")
+        derive = st.checkbox("Create a sales field", disabled=len(base_info.numeric) < 2, key=f"derive_{widget_id}")
+        if derive:
+            numbers = base_info.numeric
+            def default_field(aliases, fallback):
+                return next((i for i, col in enumerate(numbers) if normalized_name(col) in aliases), fallback)
+            price = st.selectbox("Unit price", numbers, index=default_field(("unit price", "price", "selling price"), 0),
+                                 key=f"price_{widget_id}")
+            quantity = st.selectbox("Quantity", numbers, index=default_field(("quantity", "qty", "units"), 1),
+                                    key=f"quantity_{widget_id}")
+            mode_label = st.selectbox("Discount convention", ["No discount", "Fraction (0–1)", "Percent (0–100)", "Amount per row"],
+                                      key=f"discount_mode_{widget_id}")
+            mode = {"No discount": "none", "Fraction (0–1)": "fraction", "Percent (0–100)": "percent",
+                    "Amount per row": "amount"}[mode_label]
+            discount = None
+            if mode != "none":
+                discount = st.selectbox("Discount field", numbers, key=f"discount_{widget_id}")
+            formula = f"{price} × {quantity}"
+            if mode in ("fraction", "percent"):
+                formula += f" × (1 − {discount}{' / 100' if mode == 'percent' else ''})"
+            elif mode == "amount":
+                formula += f" − {discount}"
+            st.caption("Formula · " + formula)
+            calculation_state = (price, quantity, discount, mode)
+            try:
+                sales = calculate_sales(frame, price, quantity, discount, mode)
+            except ValueError as exc:
+                st.warning(str(exc))
+                st.stop()
+            calculated_col = "Calculated sales"
+            while calculated_col in frame.columns:
+                calculated_col += " (new)"
+            frame[calculated_col] = sales
+            frame.attrs["import_notes"] = [*frame.attrs.get("import_notes", []), f"{calculated_col} = {formula}."]
+            overrides["Revenue"] = calculated_col
+if date_choice in frame.columns and date_format != "Existing format":
+    fmt = {"Day/month/year": "%d/%m/%Y", "Month/day/year": "%m/%d/%Y", "Year-month-day": "%Y-%m-%d"}[date_format]
+    parsed = pd.to_datetime(frame[date_choice], format=fmt, errors="coerce")
+    if parsed.notna().sum() == frame[date_choice].notna().sum():
+        frame[date_choice] = parsed
+    else:
+        st.sidebar.warning("The selected date format does not match every value. The field was left unchanged.")
+info = profile(frame, overrides)
+if date_choice == "Do not use":
+    info.dates = []
+elif date_choice in info.dates:
+    info.dates = [date_choice]
+
+filter_state = []
+date_bounds = None
+if info.dates and frame[info.dates[0]].notna().any():
+    date = info.dates[0]
+    date_bounds = (frame[date].min().date(), frame[date].max().date())
+with st.sidebar:
+    with st.expander("Filter dataset"):
+        st.caption("Filters apply to charts, insights, chat and reports.")
+        group = st.selectbox("Group field", ["All records"] + info.categories, key=f"filter_group_{widget_id}")
+        if group in info.categories:
+            choices = sorted(frame[group].dropna().unique().tolist(), key=str)
+            selected = st.multiselect("Keep groups", choices, key=f"filter_values_{widget_id}_{group}")
+            if selected:
+                frame = frame[frame[group].isin(selected)].copy()
+                filter_state.append((group, selected))
+        if date_bounds:
+            date = info.dates[0]
+            first, last = date_bounds
+            bounds = st.date_input("Date range", value=(first, last), min_value=first, max_value=last,
+                                   key=f"filter_dates_{widget_id}")
+            if len(bounds) == 2 and tuple(bounds) != (first, last):
+                frame = frame[frame[date].dt.date.between(bounds[0], bounds[1])].copy()
+                filter_state.append((date, tuple(bounds)))
+if frame.empty:
+    st.warning("No records match the selected filters. Change the filters in the sidebar.")
+    st.stop()
+info = profile(frame, overrides)
+if date_choice == "Do not use":
+    info.dates = []
+elif date_choice in info.dates:
+    info.dates = [date_choice]
+analysis_id = hashlib.sha256(repr((dataset_id, overrides, date_choice, date_format, filter_state, calculation_state)).encode()).hexdigest()
+
+if st.session_state.get("active_dataset") != analysis_id:
+    st.session_state.active_dataset = analysis_id
     st.session_state.messages = []
     st.session_state.pop("ai_recommendations", None)
     st.session_state.pop("report_bytes", None)
 
-widget_id = hashlib.sha256(dataset_id.encode()).hexdigest()[:12]
 with st.sidebar:
     st.divider()
     st.markdown('<span class="dw-pill">Dataset loaded</span>', unsafe_allow_html=True)
     st.write(dataset_name)
-    st.caption(f"{info.rows:,} rows · {info.columns:,} columns")
+    st.caption(f"{info.rows:,} of {len(source_frame):,} rows · {info.columns:,} columns")
 
 if page == "Overview":
-    hero()
+    hero(frame, info, dataset_name)
     section("Workspace overview", "Dataset health", "A quick view of the structure and quality of your current data.")
     for col, values in zip(st.columns(4), [
         ("Total rows", f"{info.rows:,}", "Records in dataset", "#087f8c"),
@@ -125,38 +221,46 @@ if page == "Overview":
             kpi(*values)
     if info.roles:
         section("Business performance", "Key metrics")
+        st.caption("Sum of selected fields · " + " / ".join(f"{role}: {field}" for role, field in info.roles.items()))
+        if len(set(info.roles.values())) < len(info.roles):
+            st.warning("A field is mapped to multiple roles. Check Analysis settings.")
         for col, (role, field) in zip(st.columns(len(info.roles)), info.roles.items()):
             with col:
                 value = format_number(float(frame[field].sum(min_count=1)))
                 kpi(role, value, f"Sum of {field}", COLORS[list(info.roles).index(role)])
-    measure = info.roles.get("Revenue") or info.roles.get("Profit") or (info.numeric[0] if info.numeric else None)
-    if measure:
-        section("Visual analysis", "Performance at a glance", "Interactive charts support zooming, hovering and exporting.")
-        left, right = st.columns(2)
-        with left:
-            with st.container(border=True):
-                if info.dates:
-                    st.markdown(f"**{measure} over time**")
-                    plot(trend_chart(frame, info.dates[0], measure), "overview_trend")
-                else:
-                    st.markdown(f"**Distribution of {measure}**")
-                    plot(chart_style(px.histogram(frame, x=measure, color_discrete_sequence=COLORS)), "overview_dist")
-        with right:
-            with st.container(border=True):
-                if info.categories:
-                    st.markdown(f"**{measure} by {info.categories[0]}**")
-                    plot(breakdown_chart(frame, info.categories[0], measure), "overview_breakdown")
-                else:
-                    st.markdown(f"**Distribution of {measure}**")
-                    plot(chart_style(px.histogram(frame, x=measure, color_discrete_sequence=COLORS)), "overview_dist2")
+    visuals = automatic_visuals(frame, info)
+    if visuals:
+        section("Visual analysis", "Visual highlights", "Charts are selected from the fields and values in your current view.")
+        for row_start in range(0, len(visuals), 2):
+            selected_visuals = visuals[row_start:row_start + 2]
+            row = st.columns(len(selected_visuals))
+            for column, visual in zip(row, selected_visuals):
+                with column:
+                    with st.container(border=True):
+                        st.markdown(f'<div class="dw-visual-kind">{escape(visual.kind)}</div>'
+                                    f'<div class="dw-visual-title">{escape(visual.title)}</div>'
+                                    f'<div class="dw-visual-note">{escape(visual.note)}</div>', unsafe_allow_html=True)
+                        plot(visual.figure, f"auto_{row_start}_{visual.kind}")
     section("Calculated findings", "Business insights", "Automatically calculated from the current dataset.")
-    findings = business_insights(frame, info)
+    import_warnings = [n for n in quality_notes(frame, info) if any(
+        term in n for term in ("ambiguous", "mixed numeric", "infinite", "multiple roles"))]
+    if import_warnings:
+        st.warning("Some fields need review. Open Data quality and assumptions for details.")
+    findings = verified_findings(frame, info)
     if findings:
-        with st.container(border=True):
-            for finding in findings:
-                st.write("• " + finding)
+        for finding in findings:
+            with st.expander(f"{finding.title} · {finding.summary}"):
+                st.caption(f"Calculation basis · {finding.evidence}")
     else:
         st.info("No recognized business metrics were found. Use Chart explorer to inspect your fields.")
+    with st.expander("Data quality and assumptions"):
+        notes = quality_notes(frame, info)
+        if notes:
+            for note in notes:
+                st.write("• " + note)
+        else:
+            st.write("No common quality issues were detected in this view.")
+        st.caption("Totals assume each row is additive. Displayed values may be rounded. Confirm units, field meanings and source completeness.")
     with st.expander("Preview data and column types"):
         st.dataframe(frame.head(200), width="stretch")
         st.caption("Showing up to 200 rows.")
@@ -220,18 +324,22 @@ elif page == "AI studio":
         st.caption("Try “What is total revenue?” or “Show top categories by profit.”")
         for message in st.session_state.messages:
             with st.chat_message(message["role"]):
+                if message.get("source") == "gemini":
+                    st.caption("AI interpretation · verify against calculated findings")
                 st.write(message["content"])
         question = st.chat_input("Ask a question about this dataset")
         if question:
             st.session_state.messages.append({"role": "user", "content": question})
+            source = "calculated"
             if consent:
                 try:
                     answer = generate_ai(question, frame, info)
+                    source = "gemini"
                 except Exception:
                     answer = "Gemini could not respond. Calculated answer: " + local_answer(question, frame, info)
             else:
                 answer = local_answer(question, frame, info)
-            st.session_state.messages.append({"role": "assistant", "content": answer})
+            st.session_state.messages.append({"role": "assistant", "content": answer, "source": source})
             st.rerun()
     if st.button("Clear conversation"):
         st.session_state.messages = []
@@ -246,6 +354,7 @@ elif page == "AI studio":
         except Exception:
             st.warning("Gemini could not generate recommendations. Check the app configuration and try again.")
     if st.session_state.get("ai_recommendations"):
+        st.caption("AI suggestions · verify against calculated findings before acting")
         st.markdown(st.session_state.ai_recommendations)
     else:
         st.caption("Calculated suggestions")

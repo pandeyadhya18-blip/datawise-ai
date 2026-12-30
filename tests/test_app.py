@@ -1,6 +1,7 @@
 from pathlib import Path
 
 from streamlit.testing.v1 import AppTest
+from datawise.sample import sample_dataset
 
 
 def test_workspace_pages():
@@ -20,3 +21,15 @@ def test_chat_and_report_actions():
     assert not app.exception
     assert b"Dataset analysis report" in app.session_state["report_bytes"]
     assert app.get("download_button")
+
+
+def test_filters_and_metric_settings():
+    app = AppTest.from_file(Path(__file__).resolve().parents[1] / "app.py", default_timeout=30).run()
+    next(box for box in app.selectbox if box.label == "Group field").set_value("Region").run()
+    next(box for box in app.multiselect if box.label == "Keep groups").set_value(["North"]).run()
+    assert not app.exception
+    assert app.session_state["frame"].shape[0] == 1200
+    app.radio[0].set_value("Reports").run()
+    assert not app.exception
+    count = int((sample_dataset()["Region"] == "North").sum())
+    assert f"Rows<br><strong>{count:,}</strong>".encode() in app.session_state["report_bytes"]
