@@ -13,13 +13,15 @@ from datawise.analysis import (
     COLORS, ROLE_NAMES, business_insights, calculate_sales, calculated_recommendations, chart_style, excel_sheets,
     format_number, load_dataset, normalized_name, profile, quality_notes, verified_findings,
 )
-from datawise.assistant import explain_calculation, setting
+from datawise.assistant import explain_calculation, plan_question, setting
 from datawise.report import build_report
 from datawise.charts import AGGREGATIONS, CHART_TYPES, ChartQuery, build_chart, recommended_types
 from datawise.exports import METHODOLOGY, analysis_tables, build_pdf
 from datawise.metrics import (anomaly_notes, business_views, correlation_matrix, descriptive_statistics,
                               outlier_summary, quality_score)
-from datawise.query import answer_question
+from datawise.query import answer_from_plan, answer_question
+from datawise.insights import insight_brief
+from datawise.language import simple_answer
 from datawise.sample import sample_dataset
 from datawise.visuals import automatic_visuals, hero_visual
 
@@ -54,10 +56,23 @@ def plot(fig, key):
     st.plotly_chart(fig, width="stretch", key=key, config={"displaylogo": False})
 
 
+def show_insight(item):
+    with st.container(border=True):
+        st.markdown(f"**{item.title}**")
+        st.write(item.observation)
+        st.write("Suggested review · " + item.action)
+        with st.expander("Calculation basis"):
+            st.write(item.method)
+
+
 def show_answer(message, index):
     st.write(message["content"])
+    if message.get("ai_note"):
+        st.caption(message["ai_note"])
     if message.get("method"):
         st.caption("Calculation basis · " + message["method"])
+    for item in message.get("insights") or []:
+        show_insight(item)
     table = message.get("table")
     if table is not None and not table.empty:
         if message.get("chart") and len(table.columns) >= 2:
@@ -244,6 +259,7 @@ if st.session_state.get("active_dataset") != analysis_id:
     st.session_state.pop("report_bytes", None)
     st.session_state.pop("pdf_bytes", None)
     st.session_state.pop("export_tables", None)
+    st.session_state.pop("studio_brief_v2", None)
 
 with st.sidebar:
     st.divider()
@@ -443,33 +459,73 @@ elif page == "Chart explorer":
         st.info(str(exc))
 
 elif page == "AI studio":
-    section("Ask your data", "AI studio", "Ask about totals, group performance, trends, quality or unusual values.")
+    section("Ask your data", "AI studio", "Explore calculated findings, ask follow-up questions and review evidence behind suggestions.")
     configured = bool(setting("GEMINI_API_KEY"))
     if configured:
         consent = st.checkbox("Use Gemini for this session")
-        st.caption("When enabled, the question, calculated answer and its method are sent to Google for interpretation.")
+        st.caption("When enabled, questions, field names and calculated summaries or tables may be sent to Google.")
     else:
         consent = False
-        st.info("Gemini is not configured. Calculated answers are available now. See the README to add an API key.")
+        st.info("Calculated analysis is active. Gemini interpretation is optional and is not configured.")
+    if "studio_brief_v2" not in st.session_state:
+        st.session_state.studio_brief_v2 = insight_brief(frame, info)
+    brief = st.session_state.studio_brief_v2
+    section("Calculated findings", "Business insights", "Review the evidence and suggested actions for this view.")
+    if brief:
+        insight_cols = st.columns(2)
+        for i, item in enumerate(brief[:4]):
+            with insight_cols[i % 2]:
+                show_insight(item)
+    else:
+        st.info("Confirm business metrics or review the data profile to enable review priorities.")
     if "messages" not in st.session_state:
         st.session_state.messages = []
     with st.container(border=True):
         st.markdown("#### Dataset conversation")
-        st.caption("Try “What is total revenue?” or “Show top categories by profit.”")
+        st.caption("Ask in English or common Hinglish. Answers use the current filtered view.")
+        prompts = ["Explain the dataset", "Show business insights", "What issues need review?"]
+        if info.roles.get("Revenue"):
+            prompts.append("What is total revenue?")
+        if info.roles.get("Profit") and info.categories:
+            prompts.append("Show top 3 categories by profit" if "Category" in frame.columns else "What is total profit?")
+        prompt_cols = st.columns(2)
+        selected_prompt = None
+        for i, prompt in enumerate(prompts):
+            if prompt_cols[i % 2].button(prompt, key=f"studio_prompt_{i}", width="stretch"):
+                selected_prompt = prompt
         for index, message in enumerate(st.session_state.messages):
             with st.chat_message(message["role"]):
                 show_answer(message, index)
-        question = st.chat_input("Ask a question about this dataset")
+        question = st.chat_input("Ask a question about this dataset") or selected_prompt
         if question:
             st.session_state.messages.append({"role": "user", "content": question})
             answer = answer_question(question, frame, info, st.session_state.get("query_focus"))
+            planning_note = None
+            if consent and answer.text.startswith("Name a confirmed metric") and not re.search(
+                r"\d|\b(?:in|for|where|when|since|last|this|between|why|forecast|predict)\b", question.lower()
+            ):
+                try:
+                    with st.spinner("Interpreting the question…"):
+                        answer = answer_from_plan(plan_question(question, info), frame, info)
+                    planning_note = "Gemini interpreted the question. The calculation was performed locally."
+                except Exception as exc:
+                    planning_note = f"Gemini interpretation was unavailable ({type(exc).__name__})."
             if answer.focus:
                 st.session_state.query_focus = answer.focus
-            message = {"role": "assistant", "content": answer.text, "method": answer.method,
-                       "table": answer.table, "chart": answer.chart}
-            if consent and answer.method:
+            else:
+                st.session_state.pop("query_focus", None)
+            message = {"role": "assistant", "content": simple_answer(question, answer.text), "method": answer.method,
+                       "table": answer.table, "chart": answer.chart, "insights": answer.insights}
+            if planning_note:
+                message["ai_note"] = planning_note
+            if consent and answer.method and not planning_note:
                 try:
-                    message["interpretation"] = explain_calculation(question, answer.text, answer.method)
+                    evidence = answer.text
+                    if answer.table is not None:
+                        evidence += "\n" + answer.table.head(12).iloc[:, :8].to_csv(index=False)
+                    if answer.insights:
+                        evidence += "\n" + "\n".join(f"{i.observation} {i.action}" for i in answer.insights)
+                    message["interpretation"] = explain_calculation(question, evidence, answer.method)
                 except Exception as exc:
                     message["ai_error"] = f"Gemini interpretation unavailable ({type(exc).__name__}). The calculated answer is shown."
             st.session_state.messages.append(message)
@@ -479,15 +535,14 @@ elif page == "AI studio":
         st.session_state.messages = []
         st.session_state.pop("query_focus", None)
         st.rerun()
-    section("Decision support", "Business recommendations", "Generate suggestions from the current dataset.")
-    if st.button("Generate AI recommendations", disabled=not consent):
+    section("Decision support", "AI recommendations", "Optionally interpret the calculated findings with Gemini.")
+    if st.button("Generate AI recommendations", disabled=not consent or not brief):
         try:
             with st.spinner("Generating recommendations…"):
-                evidence = " ".join(f.summary for f in verified_findings(frame, info))
-                suggestions = " ".join(calculated_recommendations(frame, info))
+                evidence = " ".join(f"{i.observation} {i.action}" for i in brief)
                 st.session_state.ai_recommendations = explain_calculation(
-                    "Suggest actions based on these findings.", evidence + " " + suggestions,
-                    "Observed totals and paired values from confirmed fields.")
+                    "Suggest actions based on these findings.", evidence,
+                    "Calculated review signals from the current filtered view.")
             st.session_state.pop("report_bytes", None)
             st.session_state.pop("pdf_bytes", None)
         except Exception:
@@ -495,10 +550,6 @@ elif page == "AI studio":
     if st.session_state.get("ai_recommendations"):
         st.caption("AI suggestions · verify against calculated findings before acting")
         st.markdown(st.session_state.ai_recommendations)
-    else:
-        st.caption("Calculated suggestions")
-        for suggestion in calculated_recommendations(frame, info):
-            st.write("• " + suggestion)
 
 elif page == "Reports":
     section("Export workspace", "Analysis reports", "Download a presentation summary or the calculated tables behind it.")

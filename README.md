@@ -8,7 +8,7 @@ DATAWISE AI is a Streamlit analytics workspace for CSV and Excel data. It combin
 - **Data profile** provides field types, descriptive statistics, missing values, duplicate counts, IQR outlier flags and Pearson correlations.
 - **Business intelligence** compares available products, categories and regions, shows observed monthly performance, profitability and customer spend bands when the required fields exist.
 - **Chart explorer** supports bar, line, area, pie, donut, histogram, scatter, box, heatmap and correlation views. Choose fields, grouping, aggregation and time periods where applicable. Shared dataset filters apply throughout the workspace.
-- **AI studio** calculates supported questions from the selected data, including totals, grouped comparisons, trends, quality checks and follow-ups. Optional Gemini interpretation is shown separately from the calculation.
+- **AI studio** shows evidence-backed review cards and suggested actions. It calculates totals, grouped rankings, margins, period comparisons, associations and follow-ups. Common English and Hinglish questions are supported. Optional Gemini interpretation is shown separately from the calculation.
 - **Reports** exports a structured HTML report, a paginated PDF summary, and CSV analysis tables.
 
 ## Run locally
@@ -42,10 +42,11 @@ If there is no revenue field, **Calculated sales** can derive a field from selec
 - Monthly totals use observed dates. The app cannot establish whether a calendar period is complete.
 - Customer spend bands use quartile cut points of observed total revenue per customer. Ties remain in the lower band.
 - Pie and donut charts use sums or record counts. Scatter plots show a repeatable sample of at most 5,000 complete rows.
+- Studio recommendations are review suggestions. Group changes and correlations do not establish causes. Period coverage may differ.
 
 ## Optional Gemini integration
 
-Gemini requires a configured GEMINI_API_KEY. GEMINI_MODEL can select a model available to the account. The app works without Gemini and does not call the service unless the user enables it for the session. When enabled, the question, calculated answer and calculation method are sent for interpretation. This may include field names or group labels from the answer. Usage may incur charges. A service failure leaves the calculated answer available.
+Gemini requires a configured GEMINI_API_KEY. GEMINI_MODEL can select a model available to the account. The app works without Gemini and does not call the service unless the user enables it for the session. When enabled, questions, field names and calculated summaries or small result tables may be sent for interpretation. A bounded planning step can interpret otherwise unrecognized questions, with calculations performed locally. Usage may incur charges. A service failure leaves the calculated answer available.
 
 The app labels model text as interpretation. Model output can still be inaccurate and should be checked against the calculated evidence. The live Gemini service has not been verified in this project environment.
 
@@ -69,11 +70,14 @@ For Streamlit Community Cloud, select this repository and app.py as the entry po
     datawise/metrics.py       Statistics, quality and business views
     datawise/charts.py        Validated chart queries
     datawise/query.py         Calculated questions and follow-up context
+    datawise/insights.py      Evidence-backed observations and review actions
+    datawise/language.py      Common Hinglish question phrasing
     datawise/assistant.py     Optional Gemini interpretation
     datawise/visuals.py       Automatic visual selection
     datawise/report.py        HTML reports
     datawise/exports.py       PDF reports and analysis tables
     datawise/sample.py        Repeatable sample dataset
     docs/FUNCTIONAL_AUDIT.md  Audit findings and verification scope
+    docs/STUDIO_AUDIT.md      Studio findings and limitations
     tests/                    Automated tests
     .streamlit/config.toml    App theme and upload size

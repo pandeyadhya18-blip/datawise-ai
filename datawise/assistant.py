@@ -193,3 +193,38 @@ def explain_calculation(question: str, result: str, method: str) -> str:
         return text
     finally:
         client.close()
+
+
+def plan_question(question: str, info: Profile) -> dict:
+    """Ask Gemini for a bounded analysis plan. Calculations remain local."""
+    key = setting("GEMINI_API_KEY")
+    if not key:
+        raise ValueError("Gemini is not configured.")
+    from google import genai
+    from google.genai import types
+
+    schema = {"numeric_fields": info.numeric[:40], "group_fields": info.categories[:40],
+              "confirmed_roles": info.roles, "date_fields": info.dates[:5]}
+    instruction = (
+        "Translate the question into a single JSON object with keys intent, metric, group, direction, limit. "
+        "Intent must be sum, mean, median, min, max, rank, trend, margin, insights, summary or unsupported. "
+        "Use exact field names from the schema for metric and group, or null. "
+        "For rank use direction highest or lowest and limit from 1 to 20. "
+        "Use margin only for confirmed profit divided by confirmed revenue. "
+        "Return unsupported for filters, dates, forecasts, causal questions, ambiguous metrics or requests "
+        "that cannot be represented by these intents. Never produce code. "
+        "Schema follows: " + json.dumps(schema, ensure_ascii=False)
+    )
+    client = genai.Client(api_key=key, http_options={"timeout": 30000})
+    try:
+        response = client.models.generate_content(
+            model=setting("GEMINI_MODEL") or "gemini-3.5-flash-lite",
+            contents=question[:3000],
+            config=types.GenerateContentConfig(system_instruction=instruction, temperature=0,
+                                               response_mime_type="application/json"))
+        plan = json.loads(response.text or "{}")
+        if not isinstance(plan, dict):
+            raise ValueError("The service returned an invalid analysis plan.")
+        return plan
+    finally:
+        client.close()

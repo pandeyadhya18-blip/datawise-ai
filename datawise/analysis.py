@@ -248,24 +248,12 @@ def business_insights(frame: pd.DataFrame, info: Profile) -> list[str]:
 
 
 def calculated_recommendations(frame: pd.DataFrame, info: Profile) -> list[str]:
-    suggestions = []
-    revenue, profit = info.roles.get("Revenue"), info.roles.get("Profit")
-    if revenue and profit and revenue != profit:
-        paired = frame[[revenue, profit]].dropna()
-        total_revenue = float(paired[revenue].sum())
-        if total_revenue > 0:
-            margin = float(paired[profit].sum()) / total_revenue * 100
-            suggestions.append(f"Review costs and pricing against the {margin:.1f}% profit-to-revenue ratio on {len(paired):,} paired rows.")
-    if revenue and info.categories:
-        cat = preferred_category(frame, info)
-        totals = frame.groupby(cat, observed=True)[revenue].sum(min_count=1).dropna()
-        if len(totals) > 1:
-            suggestions.append(f"Investigate what drives {totals.idxmax()} in {cat} before applying the same approach to lower-performing groups.")
-    if info.missing or info.duplicates:
-        suggestions.append("Review missing values and repeated records before using the totals for decisions.")
-    if not suggestions:
-        suggestions.append("Choose a business measure and a relevant grouping field in Chart explorer to investigate differences.")
-    return suggestions
+    # Import here because the insight engine also uses the shared profile types.
+    from .insights import insight_brief
+    brief = insight_brief(frame, info)
+    return [f"{item.observation} {item.action}" for item in brief[:6]] or [
+        "Confirm business metrics or inspect the data profile for further review."
+    ]
 
 
 def chart_style(fig: go.Figure, title: str = "") -> go.Figure:
